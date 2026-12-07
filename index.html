@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://graph.instagram.com">
+<meta name="robots" content="noindex">
+<title>Giveaway Winner Picker</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 16px/1.5 system-ui, sans-serif; background: #fbf7f8; color: #24191e; padding: 32px 16px; }
+  main { max-width: 640px; margin: 0 auto; display: grid; gap: 16px; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 18px; margin-bottom: 8px; }
+  section { background: #fff; border: 1px solid #eddfe5; border-radius: 16px; padding: 20px; }
+  .hint { color: #75646b; font-size: 14px; }
+  ol { padding-left: 20px; margin-bottom: 12px; }
+  select, textarea, input[type=text], input[type=password], input[type=number] { font: inherit; width: 100%; padding: 10px 12px; border: 1px solid #d9c6ce; border-radius: 8px; background: #fff; color: inherit; }
+  textarea { min-height: 160px; resize: vertical; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+  label { font-size: 14px; font-weight: 600; display: grid; gap: 4px; align-content: start; }
+  .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  button { font: inherit; font-weight: 700; cursor: pointer; border: 0; border-radius: 999px; padding: 14px 24px; background: #c2255c; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.small { padding: 8px 16px; font-size: 14px; background: #f6e3ea; color: #8f1a44; }
+  #draw { width: 100%; font-size: 20px; }
+  #count { font-size: 20px; font-weight: 700; }
+  p { margin: 8px 0 0; }
+  #warning { color: #a34800; font-size: 14px; }
+  summary { cursor: pointer; font-size: 14px; color: #75646b; margin-top: 8px; }
+  #list { max-height: 320px; overflow: auto; font-size: 14px; list-style: none; padding: 8px 0 0; }
+  #list li { display: flex; gap: 8px; align-items: start; padding: 4px 0; border-bottom: 1px solid #f3e9ed; overflow-wrap: anywhere; }
+  #spin { text-align: center; font-size: 28px; font-weight: 800; padding: 24px 0; overflow-wrap: anywhere; }
+  .winner { padding: 12px; border-radius: 12px; background: #fdeef3; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .winner b { font-size: 22px; display: block; }
+  .winner.backup { background: #f4f2f3; }
+  .heart { padding: 0 4px; background: none; font-size: 18px; }
+  #out { margin-top: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🎁 Giveaway Winner Picker</h1>
+    <p class="hint">Comments go only between this page and Instagram. It never asks for your password.</p>
+  </header>
+
+  <section>
+    <h2>1. Get the comments</h2>
+    <div id="signin">
+      <label>Instagram access key<input type="password" id="token" autocomplete="off" placeholder="Paste your key"></label>
+      <label class="check"><input type="checkbox" id="remember"> Remember it on this computer (not on a shared one)</label>
+      <p><button class="small" id="connect">Connect</button></p>
+    </div>
+    <div id="connected" hidden>
+      <p>Connected as <b id="who"></b> <button class="small" id="disconnect">Disconnect</button></p>
+      <label>Giveaway post<select id="post"></select></label>
+      <p><button class="small" id="load">Load comments</button> <button class="small" id="more" hidden>Show older posts</button></p>
+      <p class="hint">Replies to other comments are not counted.</p>
+    </div>
+    <p id="status" class="hint" aria-live="polite"></p>
+    <details>
+      <summary>Or paste the comments instead</summary>
+      <p class="hint">On a computer, open the post on instagram.com, press <b>+</b> until all comments show, then select, copy and paste here.</p>
+      <textarea id="comments" aria-label="Comments" placeholder="Paste here"></textarea>
+    </details>
+  </section>
+
+  <section>
+    <h2>2. Set the rules</h2>
+    <div class="grid">
+      <label>Your username (left out)<input type="text" id="me" placeholder="your.account"></label>
+      <label>Friends they must tag<input type="number" id="tags" min="0" value="0"></label>
+      <label>Word the comment must have<input type="text" id="word" placeholder="optional"></label>
+      <label>Number of winners<input type="number" id="winners" min="1" value="11"></label>
+      <label>Backup winners<input type="number" id="backups" min="0" value="1"></label>
+      <label>Chances for a 💛 wish<input type="number" id="bonus" min="1" max="10" value="3"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="multi" checked> More comments = more chances</label>
+  </section>
+
+  <section>
+    <div id="count" aria-live="polite">0 people entered</div>
+    <p id="warning" hidden></p>
+    <details>
+      <summary>Mark heartfelt wishes 💛 (optional)</summary>
+      <p class="hint">Tap 🤍 beside a warm, sincere wish to give it extra chances. Longest comments are listed first. Winning is still random.</p>
+      <ul id="list"></ul>
+    </details>
+  </section>
+
+  <section id="results">
+    <div id="spin" hidden></div>
+    <button id="draw" disabled>Reveal winner 1</button>
+    <div id="out"></div>
+    <p class="hint" id="proof"></p>
+    <p><button class="small" id="copy" hidden>Copy results</button> <button class="small" id="restart" hidden>Start a new draw</button></p>
+  </section>
+</main>
+
+<script>
+const USER = /^[A-Za-z0-9._]{1,30}$/;
+const TIME = '(?:\\d+\\s?(?:s|m|h|d|w|y|сек|с|мин|ч|дн|д|нед|н|г)\\.?(?:\\s(?:ago|назад))?)';
+const TIME_LINE = new RegExp('^(?:•\\s*)?' + TIME + '(?:\\s*•?\\s*(?:Edited|Изменено))?$', 'i');
+const NAME_AND_TIME = new RegExp('^([A-Za-z0-9._]{1,30})(?:\\s+Verified)?\\s*[•\\s]\\s*' + TIME + '$', 'i');
+const BADGE = /^(•|Verified|Подтвержденный|Author|Автор|Edited|Изменено)?$/i;
+const PICTURE = /(profile picture$|^Фото профиля)/i;
+// Line with the buttons under a comment: it marks where the comment text ends
+// (the whole line must be buttons, so a comment ending in "reply" is kept)
+const ACTIONS = /^(?:[\d.,]+\s*(?:likes?|отмет\S*(?:\s*«Нравится»)?))?\s*(?:(?:Reply|Ответить)(?:\s*(?:See translation|Показать перевод))?)?$/i;
+
+function parse(raw) {
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+  // Find where each Instagram comment starts: a username followed by its age ("2d")
+  const heads = [];
+  lines.forEach((line, i) => {
+    const same = line.match(NAME_AND_TIME);
+    if (same) return heads.push({ user: same[1], start: i, body: i + 1 });
+    if (!TIME_LINE.test(line)) return;
+    let j = i - 1;
+    while (j >= 0 && BADGE.test(lines[j])) j--;
+    if (j >= 0 && USER.test(lines[j])) heads.push({ user: lines[j], start: j, body: i + 1 });
+  });
+
+  if (heads.length) {
+    return { mode: 'instagram', comments: heads.map((h, n) => {
+      const end = n + 1 < heads.length ? heads[n + 1].start : lines.length;
+      const text = [];
+      for (let i = h.body; i < end; i++) {
+        if (ACTIONS.test(lines[i]) || PICTURE.test(lines[i])) break;
+        text.push(lines[i]);
+      }
+      return { user: h.user, text: text.join(' ') };
+    }) };
+  }
+
+  // Looks like an Instagram copy we cannot read: better to stop than guess names
+  if (lines.some(l => PICTURE.test(l) || /^(Reply|Ответить)$/i.test(l))) {
+    return { mode: 'unreadable', comments: [] };
+  }
+
+  // Plain list: "username" or "username comment text", one per line
+  const comments = [];
+  let skipped = 0;
+  for (const line of lines) {
+    const m = line.match(/^@?([A-Za-z0-9._]{1,30})(?:[\s:,;]+(.*))?$/);
+    if (m) comments.push({ user: m[1], text: m[2] || '' });
+    else skipped++;
+  }
+  return { mode: 'list', comments, skipped };
+}
+
+// One ticket per person (or per comment if "multi" is on)
+function tickets(comments, { me = '', tags = 0, word = '', multi = false }) {
+  const mine = me.trim().replace(/^@/, '').toLowerCase();
+  const seen = new Set();
+  return comments.filter(c => {
+    const key = c.user.toLowerCase();
+    if (key === mine) return false;
+    const friends = new Set((c.text.match(/@[A-Za-z0-9._]+/g) || [])
+      .map(t => t.slice(1).replace(/\.+$/, '').toLowerCase())
+      .filter(t => t && t !== key && t !== mine));
+    if (friends.size < tags) return false;
+    if (!c.text.toLowerCase().includes(word.trim().toLowerCase())) return false;
+    if (!multi && seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// Fair random whole number from 0 to n-1, using the browser's secure generator
+function randomInt(n) {
+  const limit = Math.floor(2 ** 32 / n) * n;
+  const box = new Uint32Array(1);
+  do crypto.getRandomValues(box); while (box[0] >= limit);
+  return box[0] % n;
+}
+
+// Draw tickets one by one; nobody can be picked twice
+function pick(pool, count) {
+  let left = pool.slice();
+  const chosen = [];
+  while (chosen.length < count && left.length) {
+    const c = left[randomInt(left.length)];
+    chosen.push(c);
+    left = left.filter(x => x.user.toLowerCase() !== c.user.toLowerCase());
+  }
+  return chosen;
+}
+
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
+const num = (id, min) => Math.max(min, parseInt($(id).value, 10) || 0);
+let pool = [], people = 0, summary = '';
+const hearts = new Set(); // comments marked as heartfelt wishes
+let session = null;       // the running draw: winners are fixed when it starts
+const keyOf = c => c.id || c.user + '\n' + c.text;
+let token = '', loaded = null; // loaded = comments fetched from Instagram
+const API = 'https://graph.instagram.com/v27.0/';
+const KEY = 'giveaway-token';
+// Some browsers block storage; the app still works, it just won't remember the key
+function store(action, value) {
+  try { return localStorage[action](KEY, value); } catch { return null; }
+}
+
+// Read from Instagram (read-only: this page never posts, edits or deletes)
+async function get(url) {
+  let res, body;
+  try { res = await fetch(url); body = await res.json(); }
+  catch { throw new Error('Could not reach Instagram. Check the internet connection.'); }
+  if (res.ok && !body.error) return body;
+  const e = body.error || {};
+  if (e.code === 190) throw new Error('The access key is wrong or has expired. Make a new one.');
+  throw new Error('Instagram said: ' + (e.message || res.status));
+}
+const url = (path, params) => API + path + '?' + new URLSearchParams({ ...params, access_token: token });
+// Only follow "next page" links that stay on Instagram, so the key cannot leak
+const next = body => body.paging?.next?.startsWith('https://graph.instagram.com/') ? body.paging.next : '';
+
+async function loadComments(id, progress) {
+  const all = new Map();
+  const visited = new Set();
+  let page = url(id + '/comments', { fields: 'id,username,from,text,timestamp', limit: 50 });
+  while (page && !visited.has(page)) {
+    visited.add(page);
+    const body = await get(page);
+    for (const c of body.data || []) all.set(c.id, { id: c.id, user: c.username || c.from?.username || '', text: c.text || '' });
+    progress(all.size);
+    page = next(body);
+  }
+  return [...all.values()];
+}
+
+// Things that could make the draw unfair, in plain words
+function problems(list, total) {
+  const named = list.filter(c => c.user).length;
+  if (!list.length && total) return `The post shows ${total} comments but Instagram sent none. Meta may be blocking this app. Use the paste option instead.`;
+  const notes = [];
+  if (named < list.length) notes.push(`${list.length - named} comments came without a username and are left out.`);
+  if (total > list.length && (list.length === 50 || list.length < total * 0.8)) {
+    notes.push(`Only ${list.length} of ${total} comments arrived. Some of the gap may be replies, but check before drawing.`);
+  }
+  return notes.join(' ');
+}
+
+let posts = [], nextPosts = '', note = '';
+function showPosts(body) {
+  for (const m of body.data || []) {
+    posts.push(m);
+    const day = m.timestamp ? new Date(m.timestamp).toLocaleDateString() : '';
+    const title = (m.caption || m.media_type || 'Post').replace(/\s+/g, ' ').slice(0, 40);
+    $('post').add(new Option([day, title, `${m.comments_count ?? '?'} comments`].filter(Boolean).join(' · '), m.id));
+  }
+  nextPosts = next(body);
+  $('more').hidden = !nextPosts;
+}
+
+// Run one Instagram action with the controls locked, showing any error
+async function busy(message, action) {
+  const controls = document.querySelectorAll('textarea, input, select, button');
+  const was = [...controls].map(c => c.disabled);
+  controls.forEach(c => c.disabled = true);
+  $('status').textContent = message;
+  try { await action(); }
+  catch (e) { $('status').textContent = e.message; }
+  controls.forEach((c, i) => c.disabled = was[i]);
+  refresh();
+}
+
+function connect() {
+  token = $('token').value.trim();
+  if (!token) return;
+  return busy('Connecting…', async () => {
+    const me = await get(url('me', { fields: 'user_id,username' }));
+    const name = me.username ?? me.data?.[0]?.username ?? '';
+    const media = await get(url('me/media', { fields: 'id,caption,comments_count,media_type,timestamp', limit: 25 }));
+    posts = [];
+    $('post').replaceChildren();
+    showPosts(media);
+    $('who').textContent = '@' + name;
+    $('me').value = name;
+    if ($('remember').checked) store('setItem', token);
+    else store('removeItem');
+    $('token').value = '';
+    $('signin').hidden = true;
+    $('connected').hidden = false;
+    $('status').textContent = posts.length ? '' : 'No posts found on this account.';
+  });
+}
+
+function disconnect() {
+  store('removeItem');
+  token = ''; loaded = null; posts = []; note = '';
+  $('post').replaceChildren();
+  $('signin').hidden = false;
+  $('connected').hidden = true;
+  $('status').textContent = '';
+  refresh();
+}
+
+// Turn eligible comments into draw tickets. A 💛 wish gets extra tickets.
+function entries(list, marked, bonus, multi) {
+  let chosen = list;
+  if (!multi) {
+    // One comment per person, keeping their 💛 one if they have it
+    const best = new Map();
+    for (const c of list) {
+      const u = c.user.toLowerCase();
+      if (!best.has(u) || (marked.has(keyOf(c)) && !marked.has(keyOf(best.get(u))))) best.set(u, c);
+    }
+    chosen = [...best.values()];
+  }
+  return chosen.flatMap(c => Array(marked.has(keyOf(c)) ? bonus : 1).fill(c));
+}
+
+function row(c) {
+  const li = el('li', '');
+  const heart = el('button', hearts.has(keyOf(c)) ? '💛' : '🤍', 'heart');
+  heart.setAttribute('aria-label', 'Mark as heartfelt wish');
+  heart.setAttribute('aria-pressed', hearts.has(keyOf(c)));
+  heart.addEventListener('click', () => {
+    const on = !hearts.delete(keyOf(c));
+    if (on) hearts.add(keyOf(c));
+    heart.textContent = on ? '💛' : '🤍';
+    heart.setAttribute('aria-pressed', on);
+  });
+  li.append(heart, el('span', '@' + c.user + (c.text ? ' — ' + c.text : '')));
+  return li;
+}
+
+function refresh() {
+  if (session) return;
+  const found = loaded ? { mode: 'instagram-api', comments: loaded.filter(c => c.user) } : parse($('comments').value);
+  pool = tickets(found.comments, { me: $('me').value, tags: num('tags', 0), word: $('word').value, multi: true });
+  people = new Set(pool.map(c => c.user.toLowerCase())).size;
+
+  $('count').textContent = `${people} ${people === 1 ? 'person' : 'people'} entered (${found.comments.length} comments read)`;
+  const warnings = [loaded ? note : ''];
+  if (found.mode === 'unreadable') warnings.push('Could not read this copy. Type or paste one username per line instead.');
+  else if (found.mode === 'list' && found.comments.length) warnings.push('Read as one person per line. Open the list below to check the names are right.' + (found.skipped ? ` ${found.skipped} lines skipped.` : ''));
+  if (people && people < num('winners', 1)) warnings.push(`Only ${people} people entered, so there cannot be ${num('winners', 1)} winners.`);
+  $('warning').textContent = warnings.filter(Boolean).join(' ');
+  $('warning').hidden = !$('warning').textContent;
+  $('list').replaceChildren(...[...pool].sort((a, b) => b.text.length - a.text.length).map(row));
+  $('draw').disabled = !people;
+  $('draw').textContent = 'Reveal winner 1';
+}
+
+const label = (i, winners) => i < winners ? `winner ${i + 1}` : `backup ${i - winners + 1}`;
+const capital = t => t[0].toUpperCase() + t.slice(1);
+const lock = on => document.querySelectorAll('textarea, input, select, button:not(#draw, #copy, #restart)').forEach(i => i.disabled = on);
+
+function start() {
+  const winners = num('winners', 1);
+  const bonus = Math.min(10, num('bonus', 1));
+  const multi = $('multi').checked;
+  const draws = entries(pool, hearts, bonus, multi);
+  const marked = new Set(pool.map(keyOf).filter(k => hearts.has(k))).size;
+  const rules = (multi ? 'Each comment is one chance' : 'Each person is one chance') +
+    (marked && bonus > 1 ? `; ${marked} heartfelt wishes got ${bonus} chances` : '');
+  session = {
+    winners, rules, tickets: draws, shown: 0,
+    chosen: pick(draws, winners + num('backups', 0)),
+    info: `${people} entrants` + (loaded ? `, ${loaded.length} comments loaded from Instagram` : ''),
+  };
+  summary = '';
+  lock(true);
+}
+
+// One press shows one winner
+async function reveal() {
+  if (!session) start();
+  const s = session;
+  $('draw').disabled = true;
+  $('restart').hidden = true;
+  $('copy').hidden = true;
+  $('spin').hidden = false;
+
+  const taken = new Set(s.chosen.slice(0, s.shown).map(c => c.user.toLowerCase()));
+  const still = s.tickets.filter(c => !taken.has(c.user.toLowerCase()));
+  // Suspense animation (the winners are already chosen)
+  for (let i = 0; i < 22; i++) {
+    $('spin').textContent = '@' + still[randomInt(still.length)].user;
+    await new Promise(r => setTimeout(r, 50 + i * 8));
+  }
+  $('spin').hidden = true;
+
+  const c = s.chosen[s.shown];
+  const name = capital(label(s.shown, s.winners));
+  const box = el('div', '', 'winner' + (s.shown < s.winners ? '' : ' backup'));
+  box.append(el('span', name + (hearts.has(keyOf(c)) ? ' 💛' : '')), el('b', '@' + c.user), el('span', c.text, 'hint'));
+  $('out').prepend(box); // newest on top, right under the button
+  summary += `${name}: @${c.user}\n`;
+  s.shown++;
+
+  const done = s.shown === s.chosen.length;
+  $('draw').hidden = done;
+  $('draw').disabled = false;
+  $('draw').textContent = done ? '' : 'Reveal ' + label(s.shown, s.winners);
+  $('proof').textContent = `${s.shown} of ${s.chosen.length} revealed. ${s.rules}. ${s.info}.`;
+  $('copy').textContent = 'Copy results';
+  $('copy').hidden = false;
+  $('restart').hidden = false;
+}
+
+function restart() {
+  if (!confirm('Start a new draw? The winners shown now will be cleared.')) return;
+  session = null;
+  summary = '';
+  $('out').replaceChildren();
+  $('proof').textContent = '';
+  $('copy').hidden = $('restart').hidden = true;
+  $('draw').hidden = false;
+  lock(false);
+  refresh();
+}
+
+// Warn before closing the page in the middle of a draw
+addEventListener('beforeunload', e => { if (session) e.preventDefault(); });
+
+document.addEventListener('input', e => {
+  if (['token', 'remember'].includes(e.target.id)) return;
+  // Pasting text or choosing another post drops the previously loaded comments
+  if (['comments', 'post'].includes(e.target.id)) { loaded = null; $('status').textContent = ''; }
+  refresh();
+});
+$('connect').addEventListener('click', connect);
+$('disconnect').addEventListener('click', disconnect);
+$('more').addEventListener('click', () => busy('Loading older posts…', async () => {
+  showPosts(await get(nextPosts));
+  $('status').textContent = '';
+}));
+$('load').addEventListener('click', () => {
+  const post = posts.find(m => m.id === $('post').value);
+  if (!post) return;
+  loaded = null;
+  busy('Loading comments…', async () => {
+    // Keep the list only if every page arrived, never a half list
+    const list = await loadComments(post.id, n => $('status').textContent = `Loading… ${n} comments`);
+    loaded = list;
+    note = problems(list, post.comments_count);
+    $('comments').value = '';
+    $('status').textContent = `Loaded ${list.length} comments (the post shows ${post.comments_count ?? '?'}).`;
+  });
+});
+$('draw').addEventListener('click', reveal);
+$('restart').addEventListener('click', restart);
+$('copy').addEventListener('click', () => navigator.clipboard.writeText(summary + $('proof').textContent)
+  .then(() => $('copy').textContent = 'Copied ✓', () => $('copy').textContent = 'Copy failed'));
+refresh();
+const saved = store('getItem');
+if (saved) { $('token').value = saved; $('remember').checked = true; connect(); }
+</script>
+</body>
+</html>
