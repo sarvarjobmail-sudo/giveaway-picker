@@ -67,7 +67,11 @@
   #stage.finished #winners li { font-size: clamp(14px, 2.2vh, 20px); padding: .9vh 16px; border: 1px solid #f6d38b55; }
   @media (min-width: 800px) { #stage.finished #winners { grid-template-columns: 1fr 1fr; max-width: 820px; } }
   #tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: auto; opacity: .7; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #sound { position: fixed; top: max(10px, env(safe-area-inset-top)); right: 10px; z-index: 3; width: 36px; height: 36px; background: #ffffff14; font-size: 16px; opacity: .7; }
+  #flash { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; background: radial-gradient(circle, #fff3cfcc, #f6d38b55 45%, transparent 75%); }
+  #flash.go { animation: flash .9s ease-out; }
+  @keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+  canvas { z-index: 2; position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -131,6 +135,8 @@
   </div>
 </main>
 <canvas id="confetti"></canvas>
+<div id="flash"></div>
+<button id="sound" hidden aria-label="Ovoz">🔊</button>
 
 <script>
 const USER = /^[A-Za-z0-9._]{1,30}$/;
@@ -324,6 +330,7 @@ const buttonText = (i, total) => i === 0 ? '1-g‘olibni aniqlash ✨' : i < tot
 function screen(stage) {
   $('setup').hidden = stage;
   $('stage').hidden = !stage;
+  $('sound').hidden = !stage;
   scrollTo(0, 0);
 }
 
@@ -343,6 +350,7 @@ function openStage() {
 }
 
 async function reveal() {
+  startAudio();
   if (!session) {
     const total = num('total', 1);
     session = { total, chosen: pick(pool, total + num('backups', 0)), shown: 0 };
@@ -368,6 +376,7 @@ async function reveal() {
   strip.offsetHeight; // apply the start position before animating
   strip.style.transition = 'transform 5s cubic-bezier(.12, .7, .12, 1)';
   strip.style.transform = `translateY(${-(STOP - 1) * 80}px)`;
+  rollSounds(strip);
   await wait(5600);
 
   $('frame').hidden = true;
@@ -375,7 +384,7 @@ async function reveal() {
   $('name').textContent = '@' + winner.user;
   $('wish').textContent = winner.text ? `“${winner.text}”` : '';
   $('card').hidden = false;
-  confetti();
+  celebrate(false);
 
   const li = el('li', '', s.shown < s.total ? '' : 'backup');
   li.append(el('b', s.shown < s.total ? s.shown + 1 : 'Z'), el('span', '@' + winner.user));
@@ -391,11 +400,135 @@ async function reveal() {
     $('sub').textContent = 'Barcha g‘oliblarni tabriklaymiz! 🥳';
     $('copy').textContent = 'Natijalarni nusxalash';
     $('copy').hidden = $('restart').hidden = false;
-    confetti();
+    celebrate(true);
   } else {
     $('draw').disabled = false;
     $('draw').textContent = buttonText(s.shown, s.total);
   }
+}
+
+/* ---------- Music and sounds, made by the browser itself (no files, no copyright) ---------- */
+let actx, master, music, noise, beat = 0, beatAt = 0, muted = false;
+const midi = n => 440 * 2 ** ((n - 69) / 12);
+
+// Phones only allow sound after a tap, so this runs from a button press
+function startAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  if (!actx) {
+    try { navigator.audioSession.type = 'playback'; } catch {} // iPhone: play even on silent
+    actx = new Ctx();
+    const limiter = actx.createDynamicsCompressor();
+    limiter.connect(actx.destination);
+    master = actx.createGain(); master.gain.value = muted ? 0 : .9; master.connect(limiter);
+    music = actx.createGain(); music.gain.value = .35; music.connect(master);
+    noise = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    beatAt = actx.currentTime + .05;
+    setInterval(playMusic, 50);
+  }
+  actx.resume();
+}
+
+function envelope(at, length, volume, out) {
+  const g = actx.createGain();
+  g.gain.setValueAtTime(.0001, at);
+  g.gain.exponentialRampToValueAtTime(volume, at + .012);
+  g.gain.exponentialRampToValueAtTime(.0001, at + length);
+  g.connect(out);
+  return g;
+}
+function tone(freq, at, length, volume, type = 'sine', out = master) {
+  const o = actx.createOscillator();
+  o.type = type; o.frequency.value = freq;
+  o.connect(envelope(at, length, volume, out));
+  o.start(at); o.stop(at + length + .05);
+}
+function hiss(at, length, volume, freq, out = master) {
+  const src = actx.createBufferSource(), filter = actx.createBiquadFilter();
+  src.buffer = noise; filter.type = 'bandpass'; filter.frequency.value = freq; filter.Q.value = .8;
+  src.connect(filter); filter.connect(envelope(at, length, volume, out));
+  src.start(at, Math.random() * .4, length + .05);
+}
+
+// Cheerful background loop: four chords with bells, bass and a soft beat
+const CHORDS = [[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]];
+function playMusic() {
+  if (actx.state !== 'running') return;
+  if (beatAt < actx.currentTime) beatAt = actx.currentTime + .05; // after the phone was paused
+  while (beatAt < actx.currentTime + .25) {
+    const chord = CHORDS[Math.floor(beat / 8) % 4], step = beat % 8;
+    tone(midi(chord[[0, 1, 2, 1, 0, 2, 1, 2][step]] + 12), beatAt, .35, .16, 'triangle', music);
+    if (step % 4 === 0) {
+      tone(midi(chord[0] - 12), beatAt, .5, .3, 'sine', music);
+      tone(110, beatAt, .12, .3, 'sine', music);
+      chord.forEach(n => tone(midi(n), beatAt, 1, .05, 'sine', music));
+    }
+    if (step % 2 === 1) hiss(beatAt, .05, .08, 7000, music);
+    beat++;
+    beatAt += .25;
+  }
+}
+const duck = (level, seconds = .4) => actx && music.gain.setTargetAtTime(level, actx.currentTime, seconds / 3);
+
+// Tick each time a new name passes, plus a rising drum roll
+function rollSounds(strip) {
+  if (!actx) return;
+  duck(.12);
+  const start = actx.currentTime;
+  for (let t = 0, gap = .12; t < 4.8; t += gap, gap = Math.max(.035, gap - .0016)) {
+    hiss(start + t, .06, .03 + .22 * (t / 4.8) ** 2, 220);
+  }
+  let last = 0;
+  const watch = () => {
+    if ($('frame').hidden) return;
+    const row = Math.round(-new DOMMatrix(getComputedStyle(strip).transform).m42 / 80);
+    if (row !== last) { last = row; tone(900 + (row % 2) * 200, actx.currentTime, .05, .12, 'square'); }
+    requestAnimationFrame(watch);
+  };
+  requestAnimationFrame(watch);
+}
+
+// Fanfare, applause and firework pops
+function cheer(big) {
+  if (!actx) return;
+  const now = actx.currentTime;
+  [[72, 0], [76, .12], [79, .24], [84, .38]].forEach(([n, d]) => {
+    tone(midi(n), now + d, d > .3 ? 1.4 : .3, .16, 'sawtooth');
+    tone(midi(n - 12), now + d, d > .3 ? 1.4 : .3, .2, 'triangle');
+  });
+  [76, 79].forEach(n => tone(midi(n), now + .38, 1.4, .09, 'sawtooth'));
+  const length = big ? 4.5 : 2.8;
+  for (let i = 0; i < length * 110; i++) {
+    const t = Math.random() * length;
+    hiss(now + .2 + t, .03, .09 * (1 - t / length) + .01, 900 + Math.random() * 1800);
+  }
+  for (let i = 0; i < (big ? 8 : 4); i++) {
+    const at = now + .1 + i * .45;
+    tone(90, at, .35, .5);
+    hiss(at, .4, .3, 600);
+  }
+  duck(.12, .1);
+  setTimeout(() => duck(.35, 2), length * 1000);
+}
+
+/* ---------- Celebration: flash, fireworks, confetti ---------- */
+function celebrate(big) {
+  const flash = $('flash');
+  flash.classList.remove('go'); flash.offsetHeight; flash.classList.add('go');
+  confetti();
+  for (let i = 0; i < (big ? 8 : 4); i++) setTimeout(firework, 100 + i * 450);
+  cheer(big);
+}
+function firework() {
+  const x = innerWidth * (.15 + Math.random() * .7), y = innerHeight * (.12 + Math.random() * .4);
+  const color = ['#f6d38b', '#ff5c93', '#fff6ee', '#b36bff', '#7ee7ff'][Math.floor(Math.random() * 5)];
+  for (let i = 0; i < 70; i++) {
+    const angle = i / 70 * Math.PI * 2, speed = 2 + Math.random() * 6;
+    bits.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: 60 + Math.random() * 25, color });
+  }
+  if (!falling) { falling = true; requestAnimationFrame(fall); }
 }
 
 /* ---------- Confetti ---------- */
@@ -416,12 +549,18 @@ function fall() {
   const canvas = $('confetti'), ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   for (const b of bits) {
+    if (b.life !== undefined) { // firework spark: flies out, slows and fades
+      b.vx *= .95; b.vy = b.vy * .95 + .08; b.x += b.vx; b.y += b.vy; b.life--;
+      ctx.globalAlpha = Math.max(0, Math.min(1, b.life / 40)); ctx.fillStyle = b.color;
+      ctx.beginPath(); ctx.arc(b.x, b.y, 2.4, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+      continue;
+    }
     b.vx *= .98; b.vy = Math.min(b.vy * .99 + .3, 4); b.x += b.vx; b.y += b.vy; b.turn += .15;
     ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.turn); ctx.fillStyle = b.color;
     ctx.fillRect(-b.size / 2, -b.size / 4, b.size, b.size * Math.abs(Math.cos(b.turn)) * .7 + 1);
     ctx.restore();
   }
-  bits = bits.filter(b => b.y < canvas.height + 20);
+  bits = bits.filter(b => b.y < canvas.height + 20 && (b.life === undefined || b.life > 0));
   if (bits.length) requestAnimationFrame(fall);
   else { falling = false; ctx.clearRect(0, 0, canvas.width, canvas.height); }
 }
@@ -442,6 +581,14 @@ $('more').addEventListener('click', () => busy(async () => { showPosts(await get
 $('open').addEventListener('click', openStage);
 $('back').addEventListener('click', () => { session = null; screen(false); refresh(); });
 $('draw').addEventListener('click', reveal);
+// Music starts with the first tap anywhere on the show screen
+$('stage').addEventListener('pointerdown', startAudio);
+$('sound').addEventListener('click', () => {
+  muted = !muted;
+  startAudio();
+  if (master) master.gain.value = muted ? 0 : .9;
+  $('sound').textContent = muted ? '🔇' : '🔊';
+});
 $('restart').addEventListener('click', () => {
   if (confirm('Yangi o‘yin boshlansinmi? Hozirgi g‘oliblar o‘chib ketadi.')) openStage();
 });
